@@ -1,0 +1,12 @@
+build/
+vsco/
+samples/
+pkgroot/
+pkgscripts/
+dmg/
+*.dmg
+*.pkg
+*.wav
+sjam_tests
+components.plist
+.DS_Store

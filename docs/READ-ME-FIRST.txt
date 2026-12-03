@@ -1,0 +1,40 @@
+SJAM STRINGS 1.0  -  SJAM Audio
+================================
+
+INSTALL (one step)
+  1. Double-click "Install SJAM Strings.pkg" and click through.
+     It installs everything: the Audio Unit (for MainStage / Logic / GarageBand),
+     the VST3, and the string samples. Nothing else to copy or set up.
+
+  If macOS says it "can't be opened because it is from an unidentified developer":
+     right-click (or Control-click) the .pkg, choose Open, then Open again.
+     (Or: System Settings > Privacy & Security > "Open Anyway".)
+
+USE IT IN MAINSTAGE
+  1. New patch > Software Instrument.
+  2. Click the instrument slot > AU Instruments > SJAM Audio > SJAM Strings.
+  3. Play. That's it.
+  If it doesn't appear, quit and reopen MainStage once (it rescans plug-ins).
+
+TEST MODE (comparing the two engines)
+  TEST MODE (top right) shows two big buttons:
+    A  MODELLED - a physical model of bowed strings (no samples)
+    B  SAMPLED  - real string-section recordings (VSCO 2 Community Edition)
+  Flip between them while you hold notes - the switch is click-free and the two are level-matched.
+  To flip from your controller: in MainStage, map a button to the "Engine (A/B)" parameter.
+
+THE KNOBS
+  ATTACK     how fast notes speak (10 ms = fast but not clicky)
+  RELEASE    how long notes ring after you let go
+  BITE       how much harder playing adds bow bite and brightness
+  TONE       brightness of soft notes
+  SMOOTH     anti-scratch: tames harsh 3-4 kHz bow noise
+  VIBRATO    vibrato depth on the modelled engine
+  WIDTH      stereo spread
+  HALL       built-in reverb
+  VEL CURVE  left = easier to get bite, right = needs a harder touch
+  PLAYERS    players per note on the modelled engine (fewer = lighter on CPU)
+  Mod wheel adds extra brightness; CC11 is expression; sustain pedal works.
+
+CREDITS
+  String samples: VSCO 2 Community Edition by Versilian Studios, CC0 (public domain).
