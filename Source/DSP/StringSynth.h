@@ -3,23 +3,25 @@
 
 #include "ModelEngine.h"
 #include "SampleEngine.h"
+#include "ViolinBody.h"
 
 namespace sjam
 {
 struct SynthParams
 {
-    int engine = 0;             // 0 = Modelled, 1 = Sampled  (the Test Mode A/B switch)
+    int engine = 0;             // 0 = Modelled, 1 = Sampled, 2 = Layered (A+B)  (Test Mode switch)
     float attackMs = 10.0f;     // fast by default
     float releaseMs = 450.0f;
     float bite = 0.6f;          // how much harder playing adds bite/brightness
-    float tone = 0.45f;         // base brightness for soft notes (0..1)
+    float tone = 0.25f;         // base brightness for soft notes (0..1)
     float smooth = 0.6f;        // anti-scratch amount (0..1)
-    float vibrato = 0.5f;       // modelled vibrato depth (samples have their own)
+    float vibrato = 0.6f;       // modelled vibrato depth (0..1 = 0..40 cents); the mod wheel takes over once moved
+    float aftertouch = 1.0f;    // how much aftertouch drives the bow (0 = velocity only)
     float width = 0.7f;
     float reverb = 0.22f;       // wet amount
     float outputDb = 0.0f;
     float velCurve = 0.0f;      // -1 soft .. +1 hard response
-    int players = 4;            // modelled players per note
+    int players = 1;            // modelled players per note (1 = solo violin, 2-4 = section)
 };
 
 // Per-voice velocity filter: brighter as you play harder, with a short "bow catch" opening
@@ -30,10 +32,13 @@ struct ToneFilter
     float velOct = 0.0f, envOct = 0.0f;
     int counter = 0;
 
-    void start (float vel, float bite, float sr)
+    float bite = 0.6f;
+    void setDynamic (float d) { velOct = 4.3f * bite * std::pow (clampf (d, 0.0f, 1.0f), 1.15f); }
+    void start (float vel, float biteAmt, float sr)
     {
         l.reset(); r.reset();
-        velOct = 3.4f * bite * std::pow (vel, 1.15f);
+        bite = biteAmt;
+        setDynamic (vel);
         envOct = 1.2f * bite * vel * vel;           // only hard notes get the transient flash
         fenv = 1.0f;
         fenvCoef = std::exp (-1.0f / (0.22f * sr));
@@ -111,7 +116,7 @@ public:
     static constexpr int kVoices = 16;
 
     // Level calibration so both engines sound equally loud in Test Mode (fair A/B)
-    static constexpr float kModelLevel = 0.85f;
+    static constexpr float kModelLevel = 0.46f;   // re-matched after the fitted violin body
     static constexpr float kSampleLevel = 1.0f;
 
     void prepare (float sampleRate)
@@ -123,8 +128,10 @@ public:
             sv[(size_t) i].prepare (sr);
         }
         hall.prepare (sr);
-        engineMix.setTime (0.04f, sr);
-        engineMix.reset ((float) params.engine);
+        body.prepare (sr);
+        for (auto* g : { &gainA, &gainB }) g->setTime (0.04f, sr);
+        gainA.reset (engineGainA (params.engine));
+        gainB.reset (engineGainB (params.engine));
         dynGain.setTime (0.02f, sr);
         dynGain.reset (0.0f);
         updateStaticFilters();
@@ -136,7 +143,7 @@ public:
         for (auto& v : mv) v.kill();
         for (auto& v : sv) v.kill();
         hall.clear();
-        for (auto* b : { &bodyL, &bodyR }) for (auto& f : *b) f.reset();
+        body.reset();
         dipL.reset(); dipR.reset(); shelfL.reset(); shelfR.reset(); hpL.reset(); hpR.reset();
         detBand.reset();
         sustainDown = false;
@@ -149,7 +156,7 @@ public:
         modelSt.attackS = params.attackMs * 0.001f;
         modelSt.releaseS = params.releaseMs * 0.001f;
         modelSt.bite = params.bite;
-        modelSt.vibrato = params.vibrato;
+        updateVibrato();
         modelSt.width = params.width;
         modelSt.players = params.players;
         sampleSt.attackS = modelSt.attackS;
@@ -183,6 +190,7 @@ public:
             const int i = pickVoice (true);
             mv[(size_t) i].start (note, v, modelSt);
             mTone[(size_t) i].start (v, params.bite, sr);
+            if (channelAt > 0.0f) applyDynamic (i, true, v, channelAt);
             mStamp[(size_t) i] = ++clock;
             mSustained[(size_t) i] = false;
         }
@@ -191,6 +199,7 @@ public:
             const int i = pickVoice (false);
             sv[(size_t) i].start (*samples, note, v, sampleSt);
             sTone[(size_t) i].start (v, params.bite, sr);
+            if (channelAt > 0.0f) applyDynamic (i, false, v, channelAt);
             sStamp[(size_t) i] = ++clock;
             sSustained[(size_t) i] = false;
         }
@@ -232,42 +241,64 @@ public:
     }
 
     void pitchBend (float semitones) { bendRatio = std::pow (2.0f, semitones / 12.0f); }
-    void modWheel (float v01) { mod = clampf (v01, 0.0f, 1.0f); }
+    // Mod wheel = vibrato depth (0 = straight tone, full = intense ~40 cents). Until the wheel is
+    // touched, the Vibrato knob sets the depth.
+    void modWheel (float v01) { mod = clampf (v01, 0.0f, 1.0f); modTouched = true; updateVibrato(); }
+
+    // Aftertouch = bow pressure/speed. Press in quickly for a fast, biting attack; ease in for a
+    // swell; keep shaping the tone while the note sustains. Velocity still sets the initial bow catch.
+    void channelPressure (float v01)
+    {
+        channelAt = clampf (v01, 0.0f, 1.0f);
+        for (int i = 0; i < kVoices; ++i)
+        {
+            if (mv[(size_t) i].held) applyDynamic (i, true, mv[(size_t) i].velocity, channelAt);
+            if (sv[(size_t) i].held) applyDynamic (i, false, sv[(size_t) i].velocity, channelAt);
+        }
+    }
+    void polyPressure (int note, float v01)
+    {
+        const float at = clampf (v01, 0.0f, 1.0f);
+        for (int i = 0; i < kVoices; ++i)
+        {
+            if (mv[(size_t) i].held && mv[(size_t) i].note == note) applyDynamic (i, true, mv[(size_t) i].velocity, at);
+            if (sv[(size_t) i].held && sv[(size_t) i].note == note) applyDynamic (i, false, sv[(size_t) i].velocity, at);
+        }
+    }
     void expression (float v01) { expr = clampf (v01, 0.0f, 1.0f); }
 
     // ---------------------------------------------------------------- audio
     void render (float* outL, float* outR, int numSamples)
     {
-        const float target = (float) params.engine;
+        const float targetA = engineGainA (params.engine), targetB = engineGainB (params.engine);
         const float baseHz = 800.0f * std::pow (2.0f, params.tone * 2.5f);    // soft-note brightness ~0.8 .. 4.5 kHz
-        const float modOct = mod * 1.5f;
+        const float modOct = 0.0f;
         const float out = dbToGain (params.outputDb - 3.0f);   // -3 dB master trim for live headroom
         const float wet = params.reverb;
         const float exprGain = 0.25f + 0.75f * expr;
 
         for (int n = 0; n < numSamples; ++n)
         {
-            const float mix = engineMix.process (target);
-            const float gm = std::cos (mix * kPi * 0.5f), gs = std::sin (mix * kPi * 0.5f);
+            const float gm = gainA.process (targetA), gs = gainB.process (targetB);
 
             float ml = 0.0f, mr = 0.0f, sl = 0.0f, sr_ = 0.0f;
 
-            if (gm > 1.0e-4f || target < 0.5f)
+            if (gm > 1.0e-4f || targetA > 0.0f)
             {
                 for (int i = 0; i < kVoices; ++i)
                 {
                     auto& v = mv[(size_t) i];
                     if (! v.bowEnv.active()) continue;
                     float a, b;
-                    v.tick (a, b, bendRatio, mod, modelSt);
+                    v.tick (a, b, bendRatio, 0.0f, modelSt);
                     mTone[(size_t) i].process (a, b, baseHz, modOct, sr);
                     ml += a; mr += b;
                 }
-                // violin-family body resonances, modelled engine only (the samples already have a body)
-                for (int k = 0; k < kBody; ++k) { ml = bodyL[(size_t) k].process (ml); mr = bodyR[(size_t) k].process (mr); }
+                // the violin body, fitted from real recordings (modelled engine only: samples have their own)
+                body.process (ml, mr);
             }
 
-            if (hasSamples() && (gs > 1.0e-4f || target > 0.5f))
+            if (hasSamples() && (gs > 1.0e-4f || targetB > 0.0f))
             {
                 for (int i = 0; i < kVoices; ++i)
                 {
@@ -313,7 +344,7 @@ public:
     }
 
     // for meters / UI
-    float engineBlend() const { return engineMix.y; }
+    float engineBlend() const { return gainB.y / std::max (1.0e-4f, gainA.y + gainB.y); }
     int activeVoices() const
     {
         int c = 0;
@@ -322,6 +353,20 @@ public:
     }
 
 private:
+    // A / B / A+B: layered mode sits each engine ~3 dB down so the sum matches either alone
+    static float engineGainA (int e) { return e == 1 ? 0.0f : (e == 2 ? 0.707f : 1.0f); }
+    static float engineGainB (int e) { return e == 0 ? 0.0f : (e == 2 ? 0.707f : 1.0f); }
+
+    void updateVibrato() { modelSt.vibratoCents = 40.0f * (modTouched ? mod : params.vibrato); }
+
+    void applyDynamic (int i, bool model, float vel, float at)
+    {
+        // aftertouch takes over from velocity; a floor keeps notes audible before you press in
+        const float d = lerpf (vel, std::max (at, vel * 0.3f), params.aftertouch);
+        if (model) { mv[(size_t) i].setDynamic (d); mTone[(size_t) i].setDynamic (d); }
+        else { sv[(size_t) i].setDynamic (d); sTone[(size_t) i].setDynamic (d); }
+    }
+
     float applyCurve (float v) const
     {
         v = clampf (v, 0.0f, 1.0f);
@@ -360,13 +405,6 @@ private:
 
     void updateStaticFilters()
     {
-        const float b[kBody][3] = { { 280.0f, 1.4f, 3.0f }, { 460.0f, 1.6f, 2.5f },
-                                    { 720.0f, 1.0f, -1.5f }, { 2900.0f, 1.2f, 2.0f } };
-        for (int k = 0; k < kBody; ++k)
-        {
-            bodyL[(size_t) k].setPeak (b[k][0], b[k][1], b[k][2], sr);
-            bodyR[(size_t) k].setPeak (b[k][0], b[k][1], b[k][2], sr);
-        }
         shelfL.setHighShelf (8500.0f, -3.5f * params.smooth, sr);
         shelfR.setHighShelf (8500.0f, -3.5f * params.smooth, sr);
         hpL.setHighPass (32.0f, 0.7f, sr);
@@ -390,9 +428,10 @@ private:
     bool sustainDown = false;
     float bendRatio = 1.0f, mod = 0.0f, expr = 1.0f;
 
-    Smoother engineMix, dynGain;
-    static constexpr int kBody = 4;
-    std::array<Biquad, kBody> bodyL, bodyR;
+    Smoother gainA, gainB, dynGain;
+    ViolinBody body;
+    float channelAt = 0.0f;
+    bool modTouched = false;
     Biquad dipL, dipR, shelfL, shelfR, hpL, hpR;
     Svf detBand;
     float bandEnv = 0.0f, fullEnv = 0.0f, envCoef = 0.999f;

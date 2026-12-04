@@ -9,7 +9,7 @@ permissions:
   contents: write   # lets the main branch publish the installer as a GitHub Release
 
 env:
-  VERSION: "1.0.0"
+  VERSION: "1.1.0"
 
 jobs:
   build:
@@ -91,14 +91,14 @@ jobs:
           cp docs/READ-ME-FIRST.txt "dmg/READ ME FIRST.txt"
           cp SJAM-Strings-sampled-demo.wav SJAM-Strings-modelled-demo.wav dmg/ 2>/dev/null || true
 
-          hdiutil create -volname "SJAM Strings" -srcfolder dmg -fs HFS+ -format UDZO -ov "SJAM-Strings-v1.0.dmg"
-          ls -la SJAM-Strings-v1.0.dmg
+          hdiutil create -volname "SJAM Strings" -srcfolder dmg -fs HFS+ -format UDZO -ov "SJAM-Strings-v1.1.dmg"
+          ls -la SJAM-Strings-v1.1.dmg
 
       - name: Upload DMG
         uses: actions/upload-artifact@v4
         with:
-          name: SJAM-Strings-v1.0-macOS
-          path: SJAM-Strings-v1.0.dmg
+          name: SJAM-Strings-v1.1-macOS
+          path: SJAM-Strings-v1.1.dmg
           if-no-files-found: error
 
       - name: Upload demos
@@ -118,4 +118,4 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "SJAM Strings $VERSION" --notes "$NOTES"
           fi
-          gh release upload "$TAG" "SJAM-Strings-v1.0.dmg" "SJAM-Strings-sampled-demo.wav" "SJAM-Strings-modelled-demo.wav" --clobber
+          gh release upload "$TAG" "SJAM-Strings-v1.1.dmg" "SJAM-Strings-sampled-demo.wav" "SJAM-Strings-modelled-demo.wav" --clobber

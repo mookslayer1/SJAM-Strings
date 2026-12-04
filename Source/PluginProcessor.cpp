@@ -28,20 +28,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout SJAMStringsProcessor::create
                                                      AudioParameterFloatAttributes().withLabel ("%"));
     };
 
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "engine", 1 }, "Engine (A/B)", StringArray { "A: Modelled", "B: Sampled" }, 0));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "engine", 1 }, "Engine (A/B)", StringArray { "A: Modelled", "B: Sampled", "A+B: Layered" }, 0));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "testMode", 1 }, "Test Mode", true));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "attack", 1 }, "Attack", NormalisableRange<float> (1.0f, 120.0f, 0.1f, 0.5f), 10.0f,
                                                         AudioParameterFloatAttributes().withLabel ("ms")));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "release", 1 }, "Release", NormalisableRange<float> (40.0f, 4000.0f, 1.0f, 0.4f), 450.0f,
                                                         AudioParameterFloatAttributes().withLabel ("ms")));
     p.push_back (pct ("bite", "Bite", 60.0f));
-    p.push_back (pct ("tone", "Tone", 45.0f));
+    p.push_back (pct ("tone", "Tone", 25.0f));
     p.push_back (pct ("smooth", "Smooth", 60.0f));
-    p.push_back (pct ("vibrato", "Vibrato", 50.0f));
+    p.push_back (pct ("vibrato", "Vibrato", 60.0f));
+    p.push_back (pct ("aftertouch", "Aftertouch", 100.0f));
     p.push_back (pct ("width", "Width", 70.0f));
     p.push_back (pct ("reverb", "Hall", 22.0f));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "velCurve", 1 }, "Velocity Curve", NormalisableRange<float> (-100.0f, 100.0f, 1.0f), 0.0f));
-    p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "players", 1 }, "Players", 1, 4, 4));
+    p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "players", 1 }, "Players", 1, 4, 1));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "output", 1 }, "Output", NormalisableRange<float> (-24.0f, 6.0f, 0.1f), 0.0f,
                                                         AudioParameterFloatAttributes().withLabel ("dB")));
     return { p.begin(), p.end() };
@@ -63,6 +64,7 @@ SJAMStringsProcessor::SJAMStringsProcessor()
     pOutput = apvts.getRawParameterValue ("output");
     pCurve = apvts.getRawParameterValue ("velCurve");
     pPlayers = apvts.getRawParameterValue ("players");
+    pAftertouch = apvts.getRawParameterValue ("aftertouch");
 
     synth.prepare (44100.0f);
     loadSamples ({});
@@ -128,7 +130,7 @@ void SJAMStringsProcessor::prepareToPlay (double sampleRate, int)
 void SJAMStringsProcessor::pullParams()
 {
     sjam::SynthParams p;
-    p.engine = pEngine->load() > 0.5f ? 1 : 0;
+    p.engine = juce::jlimit (0, 2, (int) std::lround (pEngine->load()));
     p.attackMs = pAttack->load();
     p.releaseMs = pRelease->load();
     p.bite = pBite->load() * 0.01f;
@@ -140,6 +142,7 @@ void SJAMStringsProcessor::pullParams()
     p.outputDb = pOutput->load();
     p.velCurve = pCurve->load() * 0.01f;
     p.players = (int) pPlayers->load();
+    p.aftertouch = pAftertouch->load() * 0.01f;
     synth.setParams (p);
 }
 
@@ -171,6 +174,16 @@ void SJAMStringsProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         else if (m.isSustainPedalOn()) synth.sustainPedal (true);
         else if (m.isSustainPedalOff()) synth.sustainPedal (false);
         else if (m.isPitchWheel()) synth.pitchBend ((float) (m.getPitchWheelValue() - 8192) / 8192.0f * 2.0f);
+        else if (m.isChannelPressure())
+        {
+            synth.channelPressure ((float) m.getChannelPressureValue() / 127.0f);
+            lastPressure = (float) m.getChannelPressureValue() / 127.0f;
+        }
+        else if (m.isAftertouch())
+        {
+            synth.polyPressure (m.getNoteNumber(), (float) m.getAfterTouchValue() / 127.0f);
+            lastPressure = (float) m.getAfterTouchValue() / 127.0f;
+        }
         else if (m.isControllerOfType (1)) synth.modWheel ((float) m.getControllerValue() / 127.0f);
         else if (m.isControllerOfType (11)) synth.expression ((float) m.getControllerValue() / 127.0f);
         else if (m.isAllNotesOff() || m.isAllSoundOff()) synth.allNotesOff();

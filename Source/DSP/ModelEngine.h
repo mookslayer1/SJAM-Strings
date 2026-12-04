@@ -87,7 +87,8 @@ struct ModelSettings
     float attackS = 0.010f;
     float releaseS = 0.45f;
     float bite = 0.6f;          // how much velocity adds pressure/brightness/bite
-    float vibrato = 0.5f;       // 0..1
+    float vibratoCents = 24.0f; // finger-rocking depth (real violinists: ~20-35 cents)
+    float bowNoise = 1.0f;      // rosin/hair noise amount (1 = calibrated to real recordings)
     float width = 0.7f;         // stereo spread of players
     int players = 4;            // players per note (1..4)
 };
@@ -105,18 +106,25 @@ struct ModelVoice
         float pan = 0.5f, delaySamples = 0.0f;
         float gainL = 0.7f, gainR = 0.7f;
         float comp = 3.0f;       // tuning compensation for this player's loop
+        // finger-rocking vibrato: each player's finger has its own rate/depth that drift naturally
+        float vibOnset = 0.15f, rateDrift = 0.0f, depthDrift = 0.0f;
+        // rosin / bow-hair noise (band-limited)
+        float noiseLp = 0.0f, noiseHp = 0.0f;
         // closed-loop tuning: measures the period actually played and trims the loop
         Svf trackFilt;
         float trackPrev = 0.0f, phaseAcc = 0.0f, trim = 0.0f;
-        int crossings = 0;
+        int crossings = 0, cycles = 0;
     };
     std::array<PlayerState, kMaxPlayers> ps;
 
     Adsr bowEnv;
-    Biquad brillL, brillR;
     float sr = 44100.0f;
     int note = -1;
-    float velocity = 0.0f;
+    float velocity = 0.0f;      // note-on velocity: sets the initial bow catch
+    float dyn = 0.0f;           // live bow dynamic (velocity, or aftertouch while you press)
+    float dynTarget = 0.0f;
+    float dynCoef = 0.999f;
+    bool openString = false;
     float freq = 440.0f;
     float age = 0.0f;           // seconds since note-on
     bool held = false;
@@ -129,9 +137,11 @@ struct ModelVoice
         rng = Rng (seed);
         for (auto& s : str) s.prepare (sr, 25.0f);
         bowEnv.setSampleRate (sr);
-        brillL.setHighShelf (2000.0f, 12.0f, sr);
-        brillR.setHighShelf (2000.0f, 12.0f, sr);
+        dynCoef = std::exp (-1.0f / (0.035f * sr));
     }
+
+    // live bow dynamic 0..1 (aftertouch); smoothed so pressure changes feel like a bow, not a fader
+    void setDynamic (float d) { dynTarget = clampf (d, 0.0f, 1.0f); }
 
     bool active() const { return bowEnv.active() || note >= 0; }
 
@@ -139,7 +149,9 @@ struct ModelVoice
     {
         note = midiNote;
         velocity = vel;
+        dyn = dynTarget = vel;
         freq = midiToHz ((float) midiNote);
+        openString = false;   // keyboard players expect vibrato on every note (violinists use 4th finger instead)
         age = 0.0f;
         held = true;
 
@@ -154,8 +166,11 @@ struct ModelVoice
             auto& p = ps[(size_t) i];
             const float cents = (n == 1) ? 0.0f : rng.bi() * 6.0f;   // natural section spread
             p.detune = std::pow (2.0f, cents / 1200.0f);
-            p.vibRate = 5.0f + rng.uni() * 1.1f;
+            p.vibRate = 4.9f + rng.uni() * 0.9f;                    // measured real: ~4.5-6 Hz
             p.vibPhase = rng.uni() * kTwoPi;
+            p.vibOnset = 0.08f + rng.uni() * 0.14f;                 // finger starts rocking after the note speaks
+            p.rateDrift = rng.bi() * 0.3f;
+            p.depthDrift = rng.bi() * 0.3f;
             p.pressJit = rng.bi() * 0.06f;
             p.betaJit = rng.bi() * 0.015f;
             p.delaySamples = rng.uni() * 0.004f * sr;              // players don't start perfectly together
@@ -164,11 +179,12 @@ struct ModelVoice
             p.gainL = std::cos (p.pan * kPi * 0.5f);
             p.gainR = std::sin (p.pan * kPi * 0.5f);
             // harder playing = brighter string (more harmonics survive each round trip)
-            str[(size_t) i].setLossCorner (lossCornerFor (vel, st));
+            // a stopped string is damped a little by the soft fingertip; open strings ring brighter/longer
+            str[(size_t) i].setLossCorner (lossCornerFor (vel, st) * (openString ? 1.25f : 1.0f));
             p.comp = str[(size_t) i].loopCompensation (freq * p.detune);
             p.trackFilt.reset();
             p.trackFilt.set (freq * p.detune * 1.3f, 0.7f, sr);
-            p.trackPrev = 0.0f; p.phaseAcc = 0.0f; p.crossings = 0;
+            p.trackPrev = 0.0f; p.phaseAcc = 0.0f; p.crossings = 0; p.cycles = 0;
             if (i >= n || std::abs (str[(size_t) i].lastOut) < 1.0e-4f) p.trim = 0.0f;
             if (i < n && std::abs (str[(size_t) i].lastOut) < 1.0e-4f)
             {
@@ -202,8 +218,9 @@ struct ModelVoice
 
         const float dt = 1.0f / sr;
         age += dt;
+        dyn = dynTarget + (dyn - dynTarget) * dynCoef;
 
-        const float v = clampf (velocity + extraBite * 0.35f, 0.0f, 1.0f);
+        const float v = clampf (dyn + extraBite * 0.35f, 0.0f, 1.0f);
         const float biteAmt = st.bite;
 
         // Bow pressure: soft notes = light bow (round, smooth), hard notes = more pressure (more harmonics)
@@ -212,16 +229,15 @@ struct ModelVoice
         // moderate, narrow pressure range keeps every note in steady Helmholtz motion
         const float basePressure = (0.30f + biteAmt * 0.14f * v) * (1.0f - 0.45f * high);
         // Attack "bite": a brief pressure spike on hard notes only (the bow catching the string)
-        const float bite = biteAmt * v * v * 0.28f * (1.0f - 0.6f * high) * std::exp (-age / 0.035f);
+        // (set by the note-on velocity: how hard the bow was dropped onto the string)
+        const float bite = biteAmt * velocity * velocity * 0.28f * (1.0f - 0.6f * high) * std::exp (-age / 0.035f);
         // Bow position: soft = further from the bridge (darker), hard = nearer the bridge (brighter)
         const float beta = lerpf (0.15f, 0.13f, biteAmt * v) + 0.05f * high;
         // Bow speed: kept inside the model's stable (Helmholtz) region; loudness comes from 'level'
         const float bowVel = (0.06f + 0.05f * v) * env;
         const float level = 0.45f + 0.55f * v;
 
-        // delayed vibrato: starts ~0.18 s in, fades in over ~0.4 s
-        const float vibAmt = st.vibrato * smoothstep (0.18f, 0.6f, age);
-        const float vibCents = 11.0f * vibAmt;
+        const float vibCentsBase = openString ? 0.0f : st.vibratoCents;
 
         const int n = std::max (1, std::min (kMaxPlayers, st.players));
         // closed-loop tuning only where the model drifts (upper register); low strings are already in tune
@@ -230,11 +246,23 @@ struct ModelVoice
         for (int i = 0; i < n; ++i)
         {
             auto& p = ps[(size_t) i];
-            p.vibPhase += kTwoPi * p.vibRate * dt;
+            // finger rocking: rate and depth wander slowly (~0.7 s), like a real hand
+            p.rateDrift += (-p.rateDrift * 1.4f + rng.bi() * 2.2f) * dt;
+            p.depthDrift += (-p.depthDrift * 1.4f + rng.bi() * 2.2f) * dt;
+            p.vibPhase += kTwoPi * p.vibRate * (1.0f + 0.07f * p.rateDrift) * dt;
             if (p.vibPhase > kTwoPi) p.vibPhase -= kTwoPi;
+            const float onset = smoothstep (p.vibOnset, p.vibOnset + 0.35f, age);
+            const float vibCents = vibCentsBase * onset * (1.0f + 0.22f * p.depthDrift);
 
             float bv = bowVel;
             if (p.delaySamples > 0.0f) { p.delaySamples -= 1.0f; bv = 0.0f; }
+            // rosin + hair noise rides on the bow speed, more with pressure (heard as bow grain)
+            {
+                const float w = rng.bi();
+                p.noiseLp += 0.35f * (w - p.noiseLp);          // gentle top cut
+                p.noiseHp += 0.06f * (p.noiseLp - p.noiseHp);  // remove rumble (no noise below ~450 Hz)
+                bv *= 1.0f + st.bowNoise * 0.03f * (0.6f + 0.8f * v) * (p.noiseLp - p.noiseHp);   // calibrated: more adds rumble
+            }
 
             const float vib = std::pow (2.0f, vibCents * std::sin (p.vibPhase) / 1200.0f);
             const float f = freq * p.detune * vib * pitchRatio;
@@ -246,20 +274,33 @@ struct ModelVoice
 
             const float y = str[(size_t) i].tick (bv, loopLen, b, slope);
 
-            // --- pitch tracker: count target cycles elapsed between upward zero crossings
-            const float inc = 1.0f / targetPeriod;
+            // --- pitch tracker: count centre-pitch cycles (vibrato excluded) over ~one vibrato
+            // cycle of measured string periods, then trim the loop by the average error
+            const float basePeriod = sr / (freq * p.detune * pitchRatio);
+            const float inc = 1.0f / basePeriod;
             p.phaseAcc += inc;
             const float t = p.trackFilt.process (y);
             if (p.trackPrev < 0.0f && t >= 0.0f)
             {
                 const float frac = p.trackPrev / (p.trackPrev - t);           // crossing position inside this sample
-                const float phaseAtCross = p.phaseAcc - (1.0f - frac) * inc;  // target cycles in the measured cycle
-                if (++p.crossings > 3 && age > 0.09f && phaseAtCross > 0.8f && phaseAtCross < 1.25f)
+                ++p.crossings;
+                if (p.crossings == 4 && age > 0.05f) { p.phaseAcc = (1.0f - frac) * inc; p.cycles = 0; }   // start a window
+                else if (p.crossings > 4)
                 {
-                    const float errSamples = (phaseAtCross - 1.0f) * targetPeriod; // + = playing flat
-                    p.trim = clampf (p.trim + trackGain * errSamples, -0.04f * targetPeriod, 0.04f * targetPeriod);
+                    ++p.cycles;
+                    const int window = std::max (4, (int) (freq / 5.0f));       // ~200 ms: spans a vibrato cycle
+                    if (p.cycles >= window && age > 0.09f)
+                    {
+                        const float measured = (p.phaseAcc - (1.0f - frac) * inc) / (float) p.cycles; // centre cycles per string cycle
+                        if (measured > 0.8f && measured < 1.25f)
+                        {
+                            const float errSamples = (measured - 1.0f) * basePeriod;   // + = playing flat
+                            p.trim = clampf (p.trim + 4.0f * trackGain * errSamples, -0.04f * basePeriod, 0.04f * basePeriod);
+                        }
+                        p.phaseAcc = (1.0f - frac) * inc;
+                        p.cycles = 0;
+                    }
                 }
-                p.phaseAcc = (1.0f - frac) * inc;
             }
             p.trackPrev = t;
             l += y * p.gainL;
@@ -267,9 +308,8 @@ struct ModelVoice
         }
         // the envelope also shapes the output, so seeded strings fade in over the attack time
         const float norm = env * level / std::sqrt ((float) n);
-        // Bridge "brilliance" lift: gives the velocity filter real top end to reveal on hard notes
-        outL = brillL.process (l * norm);
-        outR = brillR.process (r * norm);
+        outL = l * norm;     // bridge force: the violin body (shared, after the voices) does the rest
+        outR = r * norm;
     }
 };
 } // namespace sjam

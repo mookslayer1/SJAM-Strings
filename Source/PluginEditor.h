@@ -36,12 +36,12 @@ private:
     SJAMStringsLook look;
     juce::TooltipWindow tooltips { this, 600 };
 
-    Knob attack, release, bite, tone, smooth, vibrato, width, hall, output, curve, players;
+    Knob attack, release, bite, tone, smooth, vibrato, width, hall, output, curve, players, aftertouch;
 
     juce::ToggleButton testMode { "TEST MODE" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> testModeAtt;
 
-    juce::TextButton engineA { "A   MODELLED" }, engineB { "B   SAMPLED" };
+    juce::TextButton engineA { "A   MODELLED" }, engineB { "B   SAMPLED" }, engineAB { "A+B   LAYERED" };
     juce::TextButton loadButton { "Load samples..." };
     juce::Label sampleStatus, hint;
     std::unique_ptr<juce::FileChooser> chooser;

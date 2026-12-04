@@ -1,4 +1,4 @@
-SJAM STRINGS 1.0  -  SJAM Audio
+SJAM STRINGS 1.1  -  SJAM Audio
 ================================
 
 INSTALL (one step)
@@ -17,10 +17,17 @@ USE IT IN MAINSTAGE
   If it doesn't appear, quit and reopen MainStage once (it rescans plug-ins).
 
 TEST MODE (comparing the two engines)
-  TEST MODE (top right) shows two big buttons:
-    A  MODELLED - a physical model of bowed strings (no samples)
-    B  SAMPLED  - real string-section recordings (VSCO 2 Community Edition)
-  Flip between them while you hold notes - the switch is click-free and the two are level-matched.
+  TEST MODE (top right) shows three big buttons:
+    A    MODELLED - a violin built from physics, with a body fitted from real violin recordings (no samples)
+    B    SAMPLED  - real string-section recordings (VSCO 2 Community Edition)
+    A+B  LAYERED  - both together
+  Switch while you hold notes - it's click-free and all three are level-matched.
+
+PLAYING IT
+  Velocity    = how hard the bow lands (the initial bite)
+  Aftertouch  = bow pressure: press in fast for a quick biting attack, ease in for a swell,
+                and keep shaping the note while it sustains (needs a keyboard that sends aftertouch)
+  Mod wheel   = vibrato depth: down = straight tone, up = intense
   To flip from your controller: in MainStage, map a button to the "Engine (A/B)" parameter.
 
 THE KNOBS
@@ -29,12 +36,13 @@ THE KNOBS
   BITE       how much harder playing adds bow bite and brightness
   TONE       brightness of soft notes
   SMOOTH     anti-scratch: tames harsh 3-4 kHz bow noise
-  VIBRATO    vibrato depth on the modelled engine
+  VIBRATO    vibrato depth on the modelled engine (the mod wheel takes over once moved)
+  AFTERTOUCH how much key pressure drives the bow (0 = velocity only)
   WIDTH      stereo spread
   HALL       built-in reverb
   VEL CURVE  left = easier to get bite, right = needs a harder touch
-  PLAYERS    players per note on the modelled engine (fewer = lighter on CPU)
-  Mod wheel adds extra brightness; CC11 is expression; sustain pedal works.
+  PLAYERS    1 = solo violin, 2-4 = a small section (modelled engine)
+  CC11 is expression; sustain pedal works.
 
 CREDITS
   String samples: VSCO 2 Community Edition by Versilian Studios, CC0 (public domain).

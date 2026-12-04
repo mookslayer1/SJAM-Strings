@@ -76,12 +76,13 @@ SJAMStringsEditor::SJAMStringsEditor (SJAMStringsProcessor& p) : AudioProcessorE
     addKnob (bite, "bite", "BITE", "How much harder playing adds bow bite and brightness");
     addKnob (tone, "tone", "TONE", "Brightness of soft notes");
     addKnob (smooth, "smooth", "SMOOTH", "Anti-scratch: tames harsh 3-4 kHz bow noise");
-    addKnob (vibrato, "vibrato", "VIBRATO", "Vibrato depth (modelled engine; samples have their own)");
+    addKnob (vibrato, "vibrato", "VIBRATO", "Vibrato depth (modelled engine). Moving the mod wheel takes over: down = straight tone, up = intense");
     addKnob (width, "width", "WIDTH", "Stereo spread of the section");
     addKnob (hall, "reverb", "HALL", "Built-in hall reverb");
     addKnob (output, "output", "OUTPUT", "Output level");
     addKnob (curve, "velCurve", "VEL CURVE", "Left = easier to play loud, right = needs a harder touch");
-    addKnob (players, "players", "PLAYERS", "Modelled players per note (fewer = lighter on CPU)");
+    addKnob (players, "players", "PLAYERS", "1 = solo violin, 2-4 = a small section (modelled engine)");
+    addKnob (aftertouch, "aftertouch", "AFTERTOUCH", "How much key pressure drives the bow: press in fast for bite, ease in for a swell");
 
     addAndMakeVisible (testMode);
     testModeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "testMode", testMode);
@@ -89,14 +90,22 @@ SJAMStringsEditor::SJAMStringsEditor (SJAMStringsProcessor& p) : AudioProcessorE
     testMode.setTooltip ("Shows the A/B engine switch for comparing the two sounds");
 
     auto* engineParam = proc.apvts.getParameter ("engine");
-    for (auto* b : { &engineA, &engineB })
+    for (auto* b : { &engineA, &engineB, &engineAB })
     {
         addAndMakeVisible (*b);
         b->setClickingTogglesState (false);
     }
     engineB.getProperties().set ("accent", "teal");
-    engineA.onClick = [engineParam] { engineParam->beginChangeGesture(); engineParam->setValueNotifyingHost (0.0f); engineParam->endChangeGesture(); };
-    engineB.onClick = [engineParam] { engineParam->beginChangeGesture(); engineParam->setValueNotifyingHost (1.0f); engineParam->endChangeGesture(); };
+    engineAB.getProperties().set ("accent", "rosin");
+    auto pick = [engineParam] (int index)
+    {
+        engineParam->beginChangeGesture();
+        engineParam->setValueNotifyingHost (engineParam->convertTo0to1 ((float) index));
+        engineParam->endChangeGesture();
+    };
+    engineA.onClick = [pick] { pick (0); };
+    engineB.onClick = [pick] { pick (1); };
+    engineAB.onClick = [pick] { pick (2); };
 
     addAndMakeVisible (loadButton);
     loadButton.onClick = [this]
@@ -118,7 +127,7 @@ SJAMStringsEditor::SJAMStringsEditor (SJAMStringsProcessor& p) : AudioProcessorE
     sampleStatus.setFont (juce::Font (juce::FontOptions (13.0f)));
     hint.setFont (juce::Font (juce::FontOptions (12.0f)));
     hint.setColour (juce::Label::textColourId, dim);
-    hint.setText ("Tip: in MainStage, map a button to the 'Engine (A/B)' parameter to flip while you play.", juce::dontSendNotification);
+    hint.setText ("Tip: in MainStage, map a button to 'Engine (A/B)' to switch while you play. Mod wheel = vibrato, aftertouch = bow.", juce::dontSendNotification);
 
     setSize (760, 470);
     updateTestModeVisibility();
@@ -150,7 +159,7 @@ void SJAMStringsEditor::updateTestModeVisibility()
 {
     const bool on = testMode.getToggleState();
     shownTestMode = on;
-    for (juce::Component* c : { (juce::Component*) &engineA, (juce::Component*) &engineB, (juce::Component*) &hint })
+    for (juce::Component* c : { (juce::Component*) &engineA, (juce::Component*) &engineB, (juce::Component*) &engineAB, (juce::Component*) &hint })
         c->setVisible (on);
     resized();
     repaint();
@@ -158,9 +167,10 @@ void SJAMStringsEditor::updateTestModeVisibility()
 
 void SJAMStringsEditor::timerCallback()
 {
-    const bool sampled = proc.apvts.getRawParameterValue ("engine")->load() > 0.5f;
-    engineA.setToggleState (! sampled, juce::dontSendNotification);
-    engineB.setToggleState (sampled, juce::dontSendNotification);
+    const int engine = (int) std::lround (proc.apvts.getRawParameterValue ("engine")->load());
+    engineA.setToggleState (engine == 0, juce::dontSendNotification);
+    engineB.setToggleState (engine == 1, juce::dontSendNotification);
+    engineAB.setToggleState (engine == 2, juce::dontSendNotification);
 
     juce::String status = proc.getSampleStatus();
     if (! proc.isLoadingSamples() && ! proc.samplesReady())
@@ -168,7 +178,7 @@ void SJAMStringsEditor::timerCallback()
     sampleStatus.setText (status, juce::dontSendNotification);
     sampleStatus.setColour (juce::Label::textColourId, proc.samplesReady() ? teal : (proc.isLoadingSamples() ? dim : rosin));
 
-    const float v = proc.lastVelocity.load();
+    const float v = std::max (proc.lastVelocity.load(), proc.lastPressure.load());
     shownVelocity = v > shownVelocity ? v : shownVelocity * 0.97f + v * 0.03f;
     repaint (velArea);
     repaint (blendArea);
@@ -245,9 +255,12 @@ void SJAMStringsEditor::resized()
         auto t = testArea.reduced (14, 8);
         t.removeFromTop (18);
         auto buttons = t.removeFromTop (44);
-        engineA.setBounds (buttons.removeFromLeft (buttons.getWidth() / 2 - 6));
+        const int bw = (buttons.getWidth() - 24) / 3;
+        engineA.setBounds (buttons.removeFromLeft (bw));
         buttons.removeFromLeft (12);
-        engineB.setBounds (buttons);
+        engineB.setBounds (buttons.removeFromLeft (bw));
+        buttons.removeFromLeft (12);
+        engineAB.setBounds (buttons);
         t.removeFromTop (6);
         blendArea = t.removeFromTop (6);
         t.removeFromTop (6);
@@ -281,5 +294,5 @@ void SJAMStringsEditor::resized()
     placeRow (r.removeFromTop (rowH), { &attack, &release, &bite, &tone, &smooth, &vibrato });
     auto row2 = r.removeFromTop (rowH);
     velArea = row2.removeFromRight (190).withSizeKeepingCentre (180, 40);
-    placeRow (row2, { &width, &hall, &curve, &players, &output });
+    placeRow (row2, { &aftertouch, &width, &hall, &curve, &players, &output });
 }

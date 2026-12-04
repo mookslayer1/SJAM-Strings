@@ -46,6 +46,7 @@ public:
 
     // ---- UI feedback (written on the audio thread, read by the editor)
     std::atomic<float> lastVelocity { 0.0f };
+    std::atomic<float> lastPressure { 0.0f };
     std::atomic<float> engineBlend { 0.0f };
     std::atomic<int> voicesActive { 0 };
 
@@ -66,6 +67,7 @@ private:
     std::atomic<float>* pBite = nullptr; std::atomic<float>* pTone = nullptr; std::atomic<float>* pSmooth = nullptr;
     std::atomic<float>* pVibrato = nullptr; std::atomic<float>* pWidth = nullptr; std::atomic<float>* pReverb = nullptr;
     std::atomic<float>* pOutput = nullptr; std::atomic<float>* pCurve = nullptr; std::atomic<float>* pPlayers = nullptr;
+    std::atomic<float>* pAftertouch = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SJAMStringsProcessor)
 };

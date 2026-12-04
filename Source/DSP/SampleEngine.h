@@ -290,16 +290,20 @@ struct SampleVoice
     float sr = 44100.0f;
     int note = -1;
     float velocity = 0.0f;
+    // live dynamic (aftertouch) rides the level relative to the note-on velocity
+    float dynGain = 1.0f, dynGainTarget = 1.0f, dynCoef = 0.999f;
+    void setDynamic (float d) { dynGainTarget = (0.45f + 0.55f * clampf (d, 0.0f, 1.0f)) / (0.45f + 0.55f * velocity); }
     float age = 0.0f;
     bool held = false;
 
-    void prepare (float sampleRate) { sr = sampleRate; env.setSampleRate (sr); }
+    void prepare (float sampleRate) { sr = sampleRate; env.setSampleRate (sr); dynCoef = std::exp (-1.0f / (0.035f * sr)); }
     bool active() const { return env.active(); }
 
     void start (const SampleSet& set, int midiNote, float vel, const SampleSettings& st)
     {
         note = midiNote;
         velocity = vel;
+        dynGain = dynGainTarget = 1.0f;
         age = 0.0f;
         held = true;
         numStreams = 0;
@@ -389,8 +393,9 @@ struct SampleVoice
             s.pos += s.baseInc * (double) pitchRatio;
             if (s.pos >= (double) z.loopEnd) s.pos -= (double) (z.loopEnd - z.loopStart);
         }
-        outL = l * e;
-        outR = r * e;
+        dynGain = dynGainTarget + (dynGain - dynGainTarget) * dynCoef;
+        outL = l * e * dynGain;
+        outR = r * e * dynGain;
     }
 };
 } // namespace sjam
