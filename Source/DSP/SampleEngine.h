@@ -23,6 +23,9 @@ struct Zone
     int settle = 0;             // where the bow has settled into the sustain
     int loopStart = 0, loopEnd = 0;
     float gain = 1.0f;          // loudness normalisation
+    // level riding: per-10 ms gain that evens out the recording's slow swell and drift
+    std::vector<float> levelComp;
+    int compWin = 441;
     bool valid = false;
     std::string name;
 };
@@ -132,8 +135,44 @@ inline void prepareZone (Zone& z, float softLayerLevel = 0.55f)
             d[(size_t) dst] = d[(size_t) dst] * std::cos (t * kPi * 0.5f) + d[(size_t) src] * std::sin (t * kPi * 0.5f);
         }
     }
+    // the interpolator reads a few samples past loopEnd: make them the ones after loopStart
+    for (auto* ch : { &z.L, &z.R })
+        for (int k = 0; k < 4 && loopEnd + k < n; ++k)
+            (*ch)[(size_t) (loopEnd + k)] = (*ch)[(size_t) (loopStart + k)];
     z.loopStart = loopStart;
     z.loopEnd = loopEnd;
+
+    // Level riding map: smooth the loudness over ~150 ms (keeps bowing/vibrato texture),
+    // then store the gain that brings each moment to the sustain level. Real section
+    // recordings (especially soft ones) swell for ~1 s and drift; live playing wants steady.
+    {
+        const int smoothW = 15;
+        z.compWin = win;
+        z.levelComp.assign ((size_t) nw, 1.0f);
+        for (int w = 0; w < nw; ++w)
+        {
+            double acc = 0.0; int c = 0;
+            for (int k = std::max (0, w - smoothW / 2); k <= std::min (nw - 1, w + smoothW / 2); ++k) { acc += rms[(size_t) k]; ++c; }
+            const float local = (float) (acc / std::max (1, c));
+            z.levelComp[(size_t) w] = clampf (sustainRms / std::max (1.0e-6f, local), 0.5f, 3.0f);
+        }
+        // the audio is crossfaded into the loop seam, so the gain map must be too
+        // (otherwise the jump back to loopStart steps the gain = click)
+        const std::vector<float> orig = z.levelComp;
+        auto at = [&] (int sample) { return orig[(size_t) std::min (nw - 1, std::max (0, sample / win))]; };
+        for (int i = 0; i < xfade; i += win / 4)
+        {
+            const float t = (float) i / (float) xfade;
+            const int dstW = (loopEnd - xfade + i) / win;
+            if (dstW < 0 || dstW >= nw) continue;
+            z.levelComp[(size_t) dstW] = at (loopEnd - xfade + i) * (1.0f - t) + at (loopStart - xfade + i) * t;
+        }
+        // windows at/after the seam continue from loopStart (the gain is interpolated between windows)
+        const int lastW = (loopEnd - 1) / win;
+        if (lastW >= 0 && lastW < nw) z.levelComp[(size_t) lastW] = at (loopStart - 1);
+        for (int k = 1; k <= 2 && lastW + k < nw; ++k)
+            z.levelComp[(size_t) (lastW + k)] = at (loopStart - 1 + k * win);
+    }
 
     // normalise sustain loudness so neighbouring zones match; soft layer sits lower
     const float target = 0.12f * (z.layer == 0 ? softLayerLevel : 1.0f);
@@ -334,8 +373,18 @@ struct SampleVoice
             const int n = (int) z.L.size();
             const float a = hermite (z.L.data(), n, s.pos);
             const float b = hermite (z.R.data(), n, s.pos);
-            l += a * s.gain * s.panL;
-            r += b * s.gain * s.panR;
+            // level riding (interpolated between 10 ms points)
+            float comp = 1.0f;
+            if (! z.levelComp.empty())
+            {
+                const double wp = s.pos / (double) z.compWin;
+                const int w0 = std::min ((int) wp, (int) z.levelComp.size() - 1);
+                const int w1 = std::min (w0 + 1, (int) z.levelComp.size() - 1);
+                comp = lerpf (z.levelComp[(size_t) w0], z.levelComp[(size_t) w1], (float) (wp - (double) w0));
+            }
+            const float g = s.gain * comp;
+            l += a * g * s.panL;
+            r += b * g * s.panR;
 
             s.pos += s.baseInc * (double) pitchRatio;
             if (s.pos >= (double) z.loopEnd) s.pos -= (double) (z.loopEnd - z.loopStart);
