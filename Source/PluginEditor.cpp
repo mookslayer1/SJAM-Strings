@@ -1,5 +1,20 @@
 #include "PluginEditor.h"
 
+// ---------------------------------------------------------------------------
+// Version shown in the window, taken from the project VERSION in CMakeLists.txt,
+// so it can never go out of date (e.g. "1.6.0" is shown as "v1.6").
+#ifndef JucePlugin_VersionString
+ #define JucePlugin_VersionString "0.0.0"
+#endif
+static juce::String sjamVersionText()
+{
+    auto v = juce::String (JucePlugin_VersionString);
+    if (v.retainCharacters (".").length() == 2 && v.endsWith (".0"))
+        v = v.dropLastCharacters (2);
+    return "v" + v;
+}
+
+
 namespace
 {
 const juce::Colour bg (0xff15161a), panel (0xff1f2127), panelHi (0xff2a2d35), text (0xffe9e6df),
@@ -197,7 +212,7 @@ void SJAMStringsEditor::paint (juce::Graphics& g)
     g.drawText ("SJAM STRINGS", head.reduced (18, 0).removeFromLeft (260), juce::Justification::centredLeft);
     g.setColour (dim);
     g.setFont (juce::FontOptions (12.0f));
-    g.drawText ("SJAM Audio  |  fast, smooth, bites when you dig in", head.reduced (18, 0).withTrimmedLeft (205).removeFromLeft (330),
+    g.drawText ("SJAM Audio  |  " + sjamVersionText() + "  |  fast, smooth, bites when you dig in", head.reduced (18, 0).withTrimmedLeft (205).removeFromLeft (390),
                 juce::Justification::centredLeft);
 
     // test panel
