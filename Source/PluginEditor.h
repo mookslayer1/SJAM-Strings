@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
+#include "SjamPresetBar.h"
 
 class SJAMStringsLook : public juce::LookAndFeel_V4
 {
@@ -33,6 +34,7 @@ private:
     void addKnob (Knob& k, const juce::String& paramId, const juce::String& name, const juce::String& tip);
 
     SJAMStringsProcessor& proc;
+    sjam::PresetBar presets { proc, "SJAM Strings" };
     SJAMStringsLook look;
     juce::TooltipWindow tooltips { this, 600 };
 

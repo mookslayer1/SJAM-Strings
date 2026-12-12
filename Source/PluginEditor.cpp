@@ -84,6 +84,7 @@ void SJAMStringsLook::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b
 // ================================================================ editor
 SJAMStringsEditor::SJAMStringsEditor (SJAMStringsProcessor& p) : AudioProcessorEditor (&p), proc (p)
 {
+    addAndMakeVisible (presets);
     setLookAndFeel (&look);
 
     addKnob (attack, "attack", "ATTACK", "How fast notes speak (default 10 ms)");
@@ -212,7 +213,7 @@ void SJAMStringsEditor::paint (juce::Graphics& g)
     g.drawText ("SJAM STRINGS", head.reduced (18, 0).removeFromLeft (260), juce::Justification::centredLeft);
     g.setColour (dim);
     g.setFont (juce::FontOptions (12.0f));
-    g.drawText ("SJAM Audio  |  " + sjamVersionText() + "  |  fast, smooth, bites when you dig in", head.reduced (18, 0).withTrimmedLeft (205).removeFromLeft (390),
+    g.drawText ("SJAM Audio  |  " + sjamVersionText(), head.reduced (18, 0).withTrimmedLeft (205).removeFromLeft (130),
                 juce::Justification::centredLeft);
 
     // test panel
@@ -262,6 +263,7 @@ void SJAMStringsEditor::resized()
     auto r = getLocalBounds();
     auto head = r.removeFromTop (56);
     testMode.setBounds (head.removeFromRight (150).reduced (14, 14));
+    presets.setBounds (head.withTrimmedLeft (18 + 205 + 136).reduced (0, 14).withTrimmedRight (6));
     r.reduce (16, 12);
 
     if (testMode.getToggleState())
